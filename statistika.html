@@ -103,7 +103,7 @@ footer { font-size: 13px; color: var(--muted); }
     <ol class="steps">
       <li><strong>Istraživanje</strong><span class="hint">Dodeljuje ti se tema istraživanja sa sopstvenim konstruktima i mernim instrumentima.</span></li>
       <li><strong>Tvoji podaci</strong><span class="hint">Jedinstven uzorak. Varijable, veličina uzorka i veličine efekata razlikuju se od studenta do studenta.</span></li>
-      <li><strong>Šifarnik</strong><span class="hint">Opis svake varijable i pitanja za deskriptivnu statistiku, t-test i korelacije.</span></li>
+      <li><strong>Šifarnik</strong><span class="hint">Opis svake varijable i pitanja za deskriptivnu statistiku, t-test, hi-kvadrat test i korelacije.</span></li>
     </ol>
   </section>
 
@@ -143,7 +143,7 @@ footer { font-size: 13px; color: var(--muted); }
 const CONFIG = {
   course: "PSY-STATISTIKA",        // promena ove vrednosti daje svim studentima nove podatke (npr. sledeće godine)
   nMin: 120, nMax: 240,
-  interactionShare: 0.95,         // udeo skupova u kojima je interakcija A × B značajna
+  interactionShare: 0,            // na ovom kursu nema ANOVE, pa se interakcija ne zadaje
   maxR: 0.60                      // nijedna korelacija (prediktor–kriterijum ni prediktor–prediktor) ne prelazi ovu vrednost
 };
 
@@ -355,8 +355,65 @@ const FACTORS3 = [
   { v: "starosna_grupa", l: "Starosna grupa", lv: ["18_29", "30_44", "45_65"], dir: 1, q: "ispitanici različitih starosnih grupa", gen: "starosne grupe", loc: "starosnoj grupi", for: ["odrasli", "par", "zaposleni"] },
   { v: "obrazovanje", l: "Obrazovanje", lv: ["srednje", "visoko", "postdiplomsko"], dir: 1, q: "ispitanici različitog nivoa obrazovanja", gen: "obrazovanja", loc: "obrazovanju", for: ["odrasli", "par", "zaposleni"] },
   { v: "sektor", l: "Sektor zaposlenja", lv: ["javni", "privatni", "civilni"], dir: 0, q: "zaposleni u različitim sektorima", gen: "sektora zaposlenja", loc: "sektoru zaposlenja", for: ["zaposleni"] },
-  { v: "duzina_veze", l: "Dužina veze", lv: ["do_2_god", "2_10_god", "preko_10_god"], dir: -1, q: "ispitanici sa vezama različite dužine", gen: "dužine veze", loc: "dužini veze", for: ["par"] }
+  { v: "duzina_veze", l: "Dužina veze", lv: ["do_2_god", "2_10_god", "preko_10_god"], dir: -1, q: "ispitanici sa vezama različite dužine", gen: "dužine veze", loc: "dužini veze", for: ["par"] },
+  { v: "oblast_studija", l: "Oblast studija", lv: ["drustveno_humanisticke", "prirodno_tehnicke", "medicinske"], dir: 0, q: "studenti različitih oblasti studija", gen: "oblasti studija", loc: "oblasti studija", for: ["studenti"] }
 ];
+
+/* ---------- Povezanost dva kategorijalna faktora (za hi-kvadrat test) ----------
+   Za prvi nivo faktora A (npr. zenski, da): "up" = češće viši nivoi faktora B, "down" = češće niži,
+   niz = množitelji verovatnoće za svaki nivo B (drugi nivo A dobija obrnute množitelje). */
+const ASSOC = {
+  pol: { oblast_studija: [1.7, 0.45, 1.5], obrazovanje: "up", sektor: [1.6, 0.75, 1.1] },
+  partnerska_veza: { godina_studija: "up", starosna_grupa: "up" },
+  sport: { ses: "up", starosna_grupa: "down" },
+  rad_uz_studije: { godina_studija: "up", ses: "down" },
+  rad_od_kuce: { sektor: [0.45, 1.6, 1.3], obrazovanje: "up" },
+  deca: { starosna_grupa: "up", duzina_veze: "up" }
+};
+/* Varijable na kojima se, prema literaturi, očekuje razlika između nivoa faktora A
+   (+ = prvi nivo, npr. "da", ima višu vrednost; - = nižu). Pol koristi PRIORS (polTargets). */
+const MEANINGFUL = {
+  sport: { neuroticizam: -1, ekstraverzija: 1, savesnost: 1, subjektivno_blagostanje: 1, stres: -1, optimizam: 1, ruminacija: -1,
+           anksioznost: -1, los_kvalitet_sna: -1, fizicka_aktivnost: 1, problematicna_upotreba: -1, samopostovanje: 1,
+           zadovoljstvo_zivotom: 1, kompetentnost: 1, sagorevanje: -1 },
+  partnerska_veza: { povezanost: 1, zadovoljstvo_zivotom: 1, frustracija_potreba: -1, subjektivno_blagostanje: 1, usamljenost: -1, samopostovanje: 1 },
+  rad_uz_studije: { prosek_ocena: -1, amotivacija: 1, frustracija_potreba: 1, anksioznost: 1,
+                    los_kvalitet_sna: 1, fizicka_aktivnost: -1, problematicna_upotreba: -1 },
+  rad_od_kuce: { autonomija_na_poslu: 1, podrska_kolega: -1 },
+  deca: { zadovoljstvo_vezom: -1, konflikti: 1, stres: 1 }
+};
+function targetsFor(A, T) {
+  if (A.v === "pol") return polTargets(T);
+  const m = MEANINGFUL[A.v] || {};
+  return [T.y, ...T.preds].map(p => p.v).filter(v => m[v] !== undefined);   // kriterijum prvi, ako je među njima
+}
+// za pol: varijable na kojima literatura očekuje razliku između žena i muškaraca
+function polTargets(T) {
+  const P = PRIORS[T.id], t = [];
+  if (P.pol !== 0) t.push(T.y.v);
+  T.preds.filter(p => Math.abs(P.f[p.v] || 0) >= 0.2)
+    .sort((a, b) => Math.abs(P.f[b.v]) - Math.abs(P.f[a.v])).forEach(p => t.push(p.v));
+  return t;
+}
+function welchT(rows, A, v) {
+  const g = [A.lv[0], A.lv[1]].map(l => rows.filter(r => r[A.v] === l).map(r => r[v]));
+  const st = x => { const m = x.reduce((a, b) => a + b, 0) / x.length; return [m, x.reduce((a, b) => a + (b - m) ** 2, 0) / (x.length - 1), x.length]; };
+  const [m1, v1, n1] = st(g[0]), [m2, v2, n2] = st(g[1]);
+  return (m1 - m2) / Math.sqrt(v1 / n1 + v2 / n2);
+}
+function cohenD(rows, A, v) {
+  const g = [A.lv[0], A.lv[1]].map(l => rows.filter(r => r[A.v] === l).map(r => r[v]));
+  const st = x => { const m = x.reduce((a, b) => a + b, 0) / x.length; return [m, x.reduce((a, b) => a + (b - m) ** 2, 0) / (x.length - 1)]; };
+  const [m1, v1] = st(g[0]), [m2, v2] = st(g[1]);
+  return (m1 - m2) / Math.sqrt((v1 + v2) / 2);
+}
+function chiSquare(rows, A, B) {
+  const n = rows.length, O = A.lv.map(a => B.lv.map(b => rows.filter(r => r[A.v] === a && r[B.v] === b).length));
+  const ra = O.map(r => r.reduce((x, y) => x + y, 0)), cb = B.lv.map((_, j) => O[0][j] + O[1][j]);
+  let chi = 0, minE = Infinity;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) { const E = ra[i] * cb[j] / n; minE = Math.min(minE, E); chi += E > 0 ? (O[i][j] - E) ** 2 / E : 0; }
+  return { chi, p: Math.exp(-chi / 2), minE };   // df = 2, tačna p-vrednost
+}
 
 /* ---------- Pretvaranje z-vrednosti u skor na skali ---------- */
 function toScale(sp, z) {
@@ -430,8 +487,11 @@ function buildDataset(studentId) {
   const R = makeRng(h2 ^ h1);
 
   const T = R.pick(THEMES);
-  const A = R.pick(FACTORS2.filter(f => f.for.includes(T.sample)));
-  const B = R.pick(FACTORS3.filter(f => f.for.includes(T.sample)));
+  // faktor A: samo oni za koje literatura očekuje razlike (t-test) i povezanost sa drugim faktorom (hi-kvadrat)
+  const bFor = av => Object.keys(ASSOC[av] || {}).filter(bv => FACTORS3.find(g => g.v === bv).for.includes(T.sample));
+  const A = R.pick(FACTORS2.filter(f => f.for.includes(T.sample) && bFor(f.v).length > 0 && targetsFor(f, T).length >= 2));
+  const bv = R.pick(bFor(A.v));
+  const B = FACTORS3.find(g => g.v === bv);
   const n = R.int(CONFIG.nMin, CONFIG.nMax);
 
   // parametri koji se razlikuju od studenta do studenta, ali uvek u teorijski očekivanom smeru
@@ -445,18 +505,29 @@ function buildDataset(studentId) {
   const adj = T.preds.map(p => p.sign * P.yGood);
 
   // Faktor A (2 nivoa): a = 1 je prvi nivo (npr. zenski, da)
-  let effA, shiftA;
+  // dve varijable za t-test biraju se tamo gde literatura očekuje razliku; razlika je umerena (d ≈ .35–.60)
+  let effA, shiftA, tTargets;
   if (A.v === "pol") {
-    effA = P.pol !== 0 ? P.pol * U(0.15, 0.45) : R.norm(0, 0.08);
+    tTargets = polTargets(T).slice(0, 2);
+    effA = P.pol !== 0 ? P.pol * (tTargets.includes(T.y.v) ? U(0.25, 0.45) : U(0.15, 0.35)) : R.norm(0, 0.08);
     const k = U(0.6, 1.2);
-    shiftA = T.preds.map(p => (P.f[p.v] !== undefined ? P.f[p.v] * k : R.norm(0, 0.06)));
-  } else if (A.dir !== 0) {
-    effA = A.dir * P.yGood * U(0.15, 0.5);
-    shiftA = adj.map(d => A.dir * d * U(0.05, 0.25));
+    shiftA = T.preds.map(p => tTargets.includes(p.v) ? Math.sign(P.f[p.v]) * U(0.35, 0.6)
+      : (P.f[p.v] !== undefined ? P.f[p.v] * k : R.norm(0, 0.06)));
   } else {
-    effA = R.sign() * U(0, 0.25);
-    shiftA = T.preds.map(() => R.norm(0, 0.08));
+    const m = MEANINGFUL[A.v], cand = targetsFor(A, T);
+    tTargets = cand[0] === T.y.v ? [T.y.v, R.pick(cand.slice(1))] : [cand[0], R.pick(cand.slice(1))].filter((v, i, x) => x.indexOf(v) === i);
+    if (tTargets.length < 2) tTargets = cand.slice(0, 2);
+    effA = m[T.y.v] !== undefined ? m[T.y.v] * (tTargets.includes(T.y.v) ? U(0.25, 0.45) : U(0.1, 0.25)) : R.norm(0, 0.05);
+    shiftA = T.preds.map(p => tTargets.includes(p.v) ? m[p.v] * U(0.35, 0.6) : m[p.v] !== undefined ? m[p.v] * U(0.05, 0.2) : R.norm(0, 0.06));
   }
+  const expSign = Object.fromEntries(tTargets.map(v =>
+    [v, A.v === "pol" ? (v === T.y.v ? P.pol : Math.sign(P.f[v])) : MEANINGFUL[A.v][v]]));
+  // povezanost A i B (hi-kvadrat): množitelji verovatnoće nivoa B za a = 1 i a = 0
+  const spec = ASSOC[A.v][B.v];
+  let mB;
+  if (Array.isArray(spec)) { const k = U(0.35, 0.6); mB = spec.map(m => m ** k); }
+  else { const g = U(0.22, 0.42) * (spec === "up" ? 1 : -1); mB = [Math.exp(-g), 1, Math.exp(g)]; }
+  const wB1 = wB.map((w, j) => w * mB[j]), wB0 = wB.map((w, j) => w / mB[j]);
   // Faktor B (3 nivoa)
   let effB, shiftB;
   if (B.dir !== 0) {
@@ -506,15 +577,24 @@ function buildDataset(studentId) {
   do {
     rows = simulate();
     tries++;
-  } while (tries < 300 && ((interactionP(rows, A, B, T.y.v) < 0.05) !== wantInter ||
-                            maxAbsCor(rows, [...T.preds.map(p => p.v), T.y.v]) > CONFIG.maxR));
+  } while (tries < 300 && (
+    tTargets.some(v => { const t = welchT(rows, A, v), d = cohenD(rows, A, v);   // oba t-testa značajna (p < .05), u očekivanom smeru, d ≤ .85
+      return Math.abs(t) < 2.0 || Math.sign(t) !== expSign[v] || Math.abs(d) > 0.85; }) ||
+    (() => { const c = chiSquare(rows, A, B), V = Math.sqrt(c.chi / rows.length);   // hi-kvadrat značajan, V ≤ .40, očekivane frekvencije ≥ 5
+      if (c.p >= 0.05 || c.minE < 5 || V > 0.4) return true;
+      if (Array.isArray(spec)) return false;
+      const share = (al, bl) => rows.filter(r => r[A.v] === al && r[B.v] === bl).length / rows.filter(r => r[A.v] === al).length;
+      const dir = spec === "up" ? 1 : -1;                                    // uređeni faktor: smer mora važiti na oba kraja
+      return Math.sign(share(A.lv[0], B.lv[2]) - share(A.lv[1], B.lv[2])) !== dir || Math.sign(share(A.lv[0], B.lv[0]) - share(A.lv[1], B.lv[0])) !== -dir; })() ||
+    maxAbsCor(rows, [...T.preds.map(p => p.v), T.y.v]) > CONFIG.maxR));
 
   function simulate() {
     const raw = [];
     for (let i = 0; i < n; i++) {
       const a = R.u() < pA ? 1 : 0;
-      let r = R.u() * (wB[0] + wB[1] + wB[2]), b = 0;
-      while (b < 2 && r >= wB[b]) { r -= wB[b]; b++; }
+      const w = a === 1 ? wB1 : wB0;
+      let r = R.u() * (w[0] + w[1] + w[2]), b = 0;
+      while (b < 2 && r >= w[b]) { r -= w[b]; b++; }
       const f = R.norm();
       const z = T.preds.map((p, j) => p.sign * load[j] * f + Math.sqrt(1 - load[j] ** 2) * R.norm() + shiftA[j] * a + shiftB[j][b]);
       const ix = a === aTarget ? (b === cUp ? inter : b === cDown ? -inter : 0) : 0;
@@ -537,6 +617,7 @@ function buildDataset(studentId) {
   const vars = [
     ["id_ispitanika", "Redni broj ispitanika", "ceo broj", "1 do N"],
     [A.v, A.l, "kategorijalna, 2 nivoa", A.lv.join(", ")],
+    [B.v, B.l, "kategorijalna, 3 nivoa", B.lv.join(", ")],
     ...T.preds.map(p => [p.v, `${p.l} (${p.d})`, "kontinuirana", rangeText(p)]),
     [T.y.v, `${T.y.l} (${T.y.d})`, "kontinuirana", rangeText(T.y)]
   ];
@@ -544,15 +625,17 @@ function buildDataset(studentId) {
   const q = s => `„${s}“`;
   const predList = T.preds.map(p => q(p.l));
   const listText = predList.slice(0, -1).join(", ") + " i " + predList[predList.length - 1];
+  const labelOf = Object.fromEntries([...T.preds, T.y].map(p => [p.v, p.l]));
+  const allCont = [...T.preds, T.y].map(p => q(p.l));
+  const allText = allCont.slice(0, -1).join(", ") + " i " + allCont[allCont.length - 1];
   const questions = [
-    ["Deskriptivna statistika", `Opiši uzorak: koliko ispitanika ima u svakoj kategoriji varijable ${q(A.l)} (frekvencije i procenti)? Za sve kontinuirane varijable izračunaj aritmetičku sredinu, standardnu devijaciju, minimum, maksimum, asimetriju i spljoštenost. Da li su raspodele približno normalne?`],
-    ["t-test za nezavisne uzorke", `Da li se ${A.q} razlikuju na varijabli ${q(T.y.l)}?`],
-    ["t-test za nezavisne uzorke", `Da li se ${A.q} razlikuju na varijabli ${q(T.preds[0].l)}?`],
-    ["Pirsonova korelacija", `Kakve su korelacije između varijabli ${listText} i varijable ${q(T.y.l)}? Koja je korelacija najjača?`],
-    ["Pirsonova korelacija", `Kako su varijable ${listText} međusobno povezane?`]
+    ["Deskriptivna statistika", `Opiši uzorak: koliko ispitanika ima u svakoj kategoriji varijabli ${q(A.l)} i ${q(B.l)} (frekvencije i procenti)? Za sve kontinuirane varijable izračunaj aritmetičku sredinu, standardnu devijaciju, minimum, maksimum, asimetriju i spljoštenost. Da li su raspodele približno normalne?`],
+    ["Pirsonova korelacija", `Napravi matricu korelacija između svih kontinuiranih varijabli: ${allText}. Koje su korelacije značajne, kog su smera i koliko su jake?`],
+    ["t-test za nezavisne uzorke", `Da li se ${A.q} razlikuju na varijablama ${q(labelOf[tTargets[0]])} i ${q(labelOf[tTargets[1]])}?`],
+    ["Hi-kvadrat test", `Da li postoji povezanost između varijabli ${q(A.l)} i ${q(B.l)}?`]
   ];
 
-  const context = `Ukupno je učestvovalo ${n} ispitanika. ` + T.context + ` Prikupljeni su i podaci o ${A.loc}.`;
+  const context = `Ukupno je učestvovalo ${n} ispitanika. ` + T.context + ` Prikupljeni su i podaci o ${A.loc} i ${B.loc}.`;
 
   const columns = vars.map(v => v[0]);   // samo ukupni skorovi, bez pojedinačnih stavki
   return { id: studentId.trim(), code, title: T.title, context, n, rows, vars, questions, itemGroups, columns };
@@ -572,7 +655,7 @@ function itemRows(ds) {
   });
 }
 function recodeList(ds) {
-  return ds.vars.slice(1, 2).map(v => ({ v: v[0], map: v[3].split(", ").map((lv, i) => `${lv} = ${i + 1}`).join(", ") }));
+  return ds.vars.slice(1, 3).map(v => ({ v: v[0], map: v[3].split(", ").map((lv, i) => `${lv} = ${i + 1}`).join(", ") }));
 }
 function toCodebook(ds) {
   const L = [];
